@@ -8,17 +8,19 @@ text-to-speech, browser automation, and keyboard automation.
 Year: 2024
 """
 
+import ctypes
 import datetime
 import os
+import subprocess
 import webbrowser
-from time import sleep
+from ctypes import wintypes
+from pathlib import Path
+from time import monotonic, sleep
 
 import pyautogui
 import pyttsx3
 import pywhatkit
 import speech_recognition as sr
-
-PASSWORD = "example_password_123"
 
 engine = pyttsx3.init()
 
@@ -32,10 +34,14 @@ def speak(text):
 def listen():
     """Listen for user speech and return recognized text."""
     recognizer = sr.Recognizer()
-    with sr.Microphone() as source:
-        print("Listening...")
-        recognizer.adjust_for_ambient_noise(source)
-        audio = recognizer.listen(source)
+    recognizer.operation_timeout = 10
+    try:
+        with sr.Microphone() as source:
+            print("Listening...")
+            recognizer.adjust_for_ambient_noise(source, duration=0.5)
+            audio = recognizer.listen(source, timeout=5, phrase_time_limit=12)
+    except sr.WaitTimeoutError:
+        return None
 
     try:
         print("Recognizing...")
@@ -90,84 +96,72 @@ def open_youtube():
     sleep(0.5)
 
 
-def type_in_notepad():
-    """Type text into Notepad and respond to simple voice commands."""
-    speak("sir, opening Notepad sir")
-    print("This function is used to write or type in Notepad.")
+def foreground_window():
+    """Read the active window handle and owning process on Windows."""
+    user32 = ctypes.windll.user32
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    window = user32.GetForegroundWindow()
+    pid = wintypes.DWORD()
+    if window:
+        user32.GetWindowThreadProcessId(window, ctypes.byref(pid))
+    return window, pid.value
 
-    try:
-        os.startfile(
-            "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Accessories\\Notepad.lnk"
-        )
-    except Exception as exc:
-        print("Notepad could not be opened:", exc)
-        speak("Sorry sir, I could not open Notepad.")
+
+def type_in_notepad():
+    """Dictate only while the Notepad window we opened stays in focus."""
+    if os.name != "nt":
+        speak("Notepad dictation is only available on Windows.")
         return
 
-    sleep(1)
-    while True:
+    print("Opening Notepad for dictation.")
+    try:
+        system_root = Path(os.environ.get("SystemRoot", "C:/Windows"))
+        process = subprocess.Popen([str(system_root / "System32" / "notepad.exe")])
+    except OSError as exc:
+        print("Notepad could not be opened:", exc)
+        speak("I could not open Notepad.")
+        return
+
+    until = monotonic() + 5
+    target = None
+    while monotonic() < until:
+        window, pid = foreground_window()
+        if window and pid == process.pid:
+            target = window
+            break
+        sleep(0.1)
+    if not target:
+        speak("I could not verify the Notepad window, so I will not type.")
+        return
+
+    missed = 0
+    while missed < 3:
+        if foreground_window() != (target, process.pid):
+            speak("Notepad lost focus. Dictation stopped.")
+            return
         text = listen()
         if not text:
+            missed += 1
             continue
-
-        if "stop writing" in text.lower() or "exit" in text.lower():
-            speak("ok sir, I stopped writing")
-            print("ok sir , I stopped writing")
-            break
-
+        missed = 0
+        command = text.strip().lower()
+        if command in {"stop writing", "exit"}:
+            speak("Dictation stopped. Save your text in Notepad.")
+            return
+        if foreground_window() != (target, process.pid):
+            speak("Notepad lost focus. Dictation stopped.")
+            return
+        if command == "save":
+            pyautogui.hotkey("ctrl", "s")
+            speak("Finish saving in Notepad. Dictation stopped.")
+            return
         pyautogui.write(text)
-
-    while True:
-        save = listen()
-        if not save:
-            continue
-
-        save_text = save.lower()
-        if "save" in save_text:
-            pyautogui.hotkey("ctrl", "s")
-            pyautogui.hotkey("ctrl", "a")
-            pyautogui.press("backspace")
-            filename = listen()
-            if filename:
-                pyautogui.write(filename)
-                pyautogui.press("enter")
-            sleep(0.3)
-        elif "copy" in save_text:
-            pyautogui.hotkey("ctrl", "a")
-            pyautogui.hotkey("ctrl", "c")
-            sleep(0.5)
-        elif "paste" in save_text:
-            pyautogui.hotkey("ctrl", "v")
-            sleep(0.1)
-        elif "exit" in save_text:
-            speak("ok sir, exiting notepad menu")
-            break
-        elif "clear" in save_text:
-            pyautogui.hotkey("ctrl", "a")
-            pyautogui.press("backspace")
-            sleep(0.3)
-        elif "create" in save_text:
-            pyautogui.hotkey("alt", "f")
-            pyautogui.hotkey("alt", "n")
-            sleep(0.5)
-        else:
-            speak("exiting notepad and saving")
-            pyautogui.hotkey("ctrl", "n")
-            pyautogui.hotkey("ctrl", "s")
-            break
+    speak("No speech detected. Dictation stopped.")
 
 
 def main():
     """Run the voice assistant main loop."""
-    speak("This file is password protected sir. Please enter the password sir")
-    print("This file is password protected sir. Please enter the password sir")
-    pass_in = input("Enter the password sir :\n")
-
-    if PASSWORD != pass_in:
-        speak("Sorry sir, the password is incorrect.")
-        print("Sorry sir, the password is incorrect.")
-        return
-
     speak("Welcome I am sree your virtual assistant sir")
     print("Welcome I am sree your virtual assistant sir")
     wish()
@@ -180,6 +174,8 @@ def main():
             continue
 
         query = query.lower()
+        if query.strip() in {"exit", "quit"}:
+            break
         if "time" in query:
             current_time = datetime.datetime.now().strftime("%I:%M %p")
             speak(f"sir current time is {current_time}")
