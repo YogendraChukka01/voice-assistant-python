@@ -8,7 +8,7 @@
 
 > A voice-controlled desktop assistant named **SREE** — speech recognition, text-to-speech, browser automation, and Notepad dictation in a single Python file.
 
-> **Historical project note:** This repository preserves an early Python project created during 12th standard. The source is kept intentionally close to its original implementation to document the learning journey. Only sensitive values (passwords, personal data) have been removed.
+> **Historical project note:** This repository preserves an early Python project created during 12th standard. The source is kept intentionally close to its original implementation to document the learning journey. Later maintenance removed the demo password and made dictation stop when the target window loses focus.
 
 ---
 
@@ -64,7 +64,7 @@ ROUTING       Keyword matching on recognized text:
 HANDLERS      time → speak current time
   ↓           youtube → webbrowser.open(youtube.com)
   ↓           website → webbrowser.open(target.com)
-  ↓           type → os.startfile(Notepad) → pyautogui.write()
+  ↓           type → launch Notepad → pyautogui.write()
 OUTPUT        pyttsx3 text-to-speech responses
   ↓
 LOOP          Waits for next command
@@ -74,24 +74,15 @@ LOOP          Waits for next command
 
 ```mermaid
 flowchart TD
-    Start["User says: type"] --> OpenNP["Open Notepad<br/>os.startfile()"]
-    OpenNP --> Listen["Listen for dictation<br/>speech_recognition"]
-    Listen --> HasText{"Got text?"}
-    HasText -->|No| Listen
-    HasText -->|Yes| Write["pyautogui.write(text)"]
-    Write --> Loop["Listen for command..."]
-    Loop --> Cmd{"Command?"}
-    Cmd -->|"save"| Save["Ctrl+S + enter filename"]
-    Cmd -->|"copy"| Copy["Ctrl+A → Ctrl+C"]
-    Cmd -->|"paste"| Paste["Ctrl+V"]
-    Cmd -->|"clear"| Clear["Ctrl+A → Backspace"]
-    Cmd -->|"exit"| Exit["Exit dictation mode"]
-    
-    style Start fill:#79c0ff,color:#0d1117
-    style OpenNP fill:#0d1117,color:#79c0ff
-    style Save fill:#7c3aed,color:#ffffff
-    style Copy fill:#7c3aed,color:#ffffff
-    style Paste fill:#7c3aed,color:#ffffff
+    Start["User says: type"] --> OpenNP["Open and verify Notepad"]
+    OpenNP --> Listen["Listen with timeout"]
+    Listen --> Check{"Notepad still in focus?"}
+    Check -->|No| Exit["Stop without typing"]
+    Check -->|Yes| Cmd{"Voice command"}
+    Cmd -->|"save"| Save["Open Save dialog and stop; finish manually"]
+    Cmd -->|"stop writing or exit"| Exit
+    Cmd -->|Dictation| Write["Type text in Notepad"]
+    Write --> Listen
 ```
 
 ---
@@ -102,8 +93,8 @@ flowchart TD
 - Text-to-speech responses with time-of-day greetings
 - Voice-controlled YouTube and website opening
 - Notepad dictation with pyautogui typing
-- In-Notepad voice commands: save, copy, paste, clear, create
-- Password-protected launch
+- Dictation stops when the verified Notepad window loses focus or after three unanswered prompts
+- Say “save” to open Notepad’s Save dialog, then complete the save manually
 
 ---
 
@@ -145,11 +136,12 @@ pip install -r requirements.txt
 python sree_assistant.py
 ```
 
-Enter the password when prompted, then speak commands like:
+Speak commands like:
 - "what time is it"
 - "open youtube"
 - "open website google"
-- "type" (enters Notepad dictation mode)
+- "type" (enters Notepad dictation mode on Windows when the launched window can be verified)
+- "exit" (quits the assistant outside dictation)
 
 ---
 
